@@ -37,7 +37,7 @@
 </section>
 <section class="card">
 <div class="actions" style="align-items:center"><h3 style="margin:0;flex:1">Kartu Terbaca</h3><button class="secondary" style="flex:0 0 auto" onclick="resetResults()">RESET HASIL</button></div>
-<div class="table-wrap"><table class="scan-table"><thead><tr><th>No.</th><th>ID QR</th><th>Posisi kamera</th><th>Status</th></tr></thead><tbody id="scanRows"><tr><td colspan="4" class="empty">Belum ada kartu yang dipindai.</td></tr></tbody></table></div>
+<div class="table-wrap"><table class="scan-table"><thead><tr><th>No.</th><th>ID QR</th><th>Posisi kamera</th><th>Orientasi / Jawaban</th><th>Status</th></tr></thead><tbody id="scanRows"><tr><td colspan="5" class="empty">Belum ada kartu yang dipindai.</td></tr></tbody></table></div>
 </section>
 <section class="card">
 <h3>Batas kemampuan tahap ini</h3>
@@ -48,26 +48,63 @@
 <script>
 let stream=null, detector=null, scanTimer=null, scanning=false, detectBusy=false, fallbackScanner=null;
 let uniqueCards=new Map(), totalEvents=0, unknownCount=0, mode='';
+let frameCanvas=null, frameCtx=null;
 const $=id=>document.getElementById(id);
 function setStatus(text,type=''){ $('status').textContent=text; $('status').className='status'+(type?' '+type:''); }
 function normalizeCardCode(raw){return String(raw||'').trim();}
 function cardLooksKnown(code){return /^MA-CARD-\d{3,}$/i.test(code);}
 function updateSummary(){ $('uniqueCount').textContent=uniqueCards.size; $('eventCount').textContent=totalEvents; $('unknownCount').textContent=unknownCount; }
+function sampleMarkerOccupancy(cx,cy,size){
+  if(!frameCtx || !frameCanvas) return null;
+  const x=Math.round(cx-size/2), y=Math.round(cy-size/2), w=Math.max(8,Math.round(size)), h=Math.max(8,Math.round(size));
+  if(x<0||y<0||x+w>frameCanvas.width||y+h>frameCanvas.height) return null;
+  const data=frameCtx.getImageData(x,y,w,h).data;
+  let black=0, total=w*h;
+  for(let i=0;i<data.length;i+=4){
+    const gray=(data[i]*0.299+data[i+1]*0.587+data[i+2]*0.114);
+    if(gray<95) black++;
+  }
+  return black/total;
+}
+function detectCardOrientation(box){
+  if(!box || !frameCtx) return {answer:'Belum terdeteksi',detail:'Posisi QR tidak tersedia'};
+  const w=box.width, h=box.height, cx=box.x+w/2, cy=box.y+h/2;
+  // Marker pada desain kartu berada di luar empat sudut QR.
+  // Empat titik relatif ini mengikuti proporsi desain kartu generator V2.
+  const dx=w*0.86, dy=h*0.64, patch=Math.max(10,Math.min(w,h)*0.17);
+  const spots=[
+    {name:'TL',x:cx-dx,y:cy-dy,answer:'A'},
+    {name:'TR',x:cx+dx,y:cy-dy,answer:'B'},
+    {name:'BR',x:cx+dx,y:cy+dy,answer:'C'},
+    {name:'BL',x:cx-dx,y:cy+dy,answer:'D'}
+  ];
+  const values=spots.map(s=>({...s,fill:sampleMarkerOccupancy(s.x,s.y,patch)}));
+  if(values.some(v=>v.fill===null)) return {answer:'Belum terdeteksi',detail:'Penanda berada di luar bingkai kamera'};
+  // Kotak penuh (penanda orientasi utama) memiliki kepadatan hitam paling tinggi.
+  // Lingkaran, segitiga, dan kotak berlubang memiliki area putih sehingga nilainya lebih rendah.
+  const ranked=[...values].sort((a,b)=>b.fill-a.fill);
+  const best=ranked[0], second=ranked[1];
+  if(best.fill>=0.72 && best.fill-second.fill>=0.13){
+    return {answer:best.answer,detail:'Penanda kotak penuh terdeteksi di '+best.name,confidence:best.fill};
+  }
+  return {answer:'Belum terdeteksi',detail:'Pola penanda belum cukup jelas',confidence:best.fill};
+}
 function addDetected(code,box){
   code=normalizeCardCode(code); if(!code)return;
   const now=Date.now(), old=uniqueCards.get(code);
-  if(old && now-old.lastSeen<1400)return;
+  if(old && now-old.lastSeen<650)return;
   totalEvents++;
   const known=cardLooksKnown(code);
   if(!known && !old)unknownCount++;
   const pos=box?Math.round(box.x+box.width/2)+', '+Math.round(box.y+box.height/2):'-';
-  uniqueCards.set(code,{firstSeen:old?old.firstSeen:now,lastSeen:now,position:pos,known});
+  const orientation=box?detectCardOrientation(box):{answer:'Belum terdeteksi',detail:'Mode cadangan tidak menyediakan posisi QR'};
+  uniqueCards.set(code,{firstSeen:old?old.firstSeen:now,lastSeen:now,position:pos,known,orientation});
   renderRows(); updateSummary();
-  setStatus('Terbaca '+uniqueCards.size+' kartu unik pada sesi pemindaian ini.','good');
+  setStatus('Terbaca '+uniqueCards.size+' kartu unik. Deteksi orientasi: '+orientation.answer+'.',orientation.answer==='Belum terdeteksi'?'warn':'good');
 }
 function renderRows(){
  const rows=[...uniqueCards.entries()].sort((a,b)=>a[1].firstSeen-b[1].firstSeen);
- $('scanRows').innerHTML=rows.length?rows.map(([code,data],i)=>`<tr><td>${i+1}</td><td><strong>${escapeHtml(code)}</strong></td><td>${escapeHtml(data.position)}</td><td><span class="tag ${data.known?'':'unknown'}">${data.known?'ID kartu MATH ARENA':'Perlu diperiksa'}</span></td></tr>`).join(''):'<tr><td colspan="4" class="empty">Belum ada kartu yang dipindai.</td></tr>';
+ $('scanRows').innerHTML=rows.length?rows.map(([code,data],i)=>`<tr><td>${i+1}</td><td><strong>${escapeHtml(code)}</strong></td><td>${escapeHtml(data.position)}</td><td><strong>${escapeHtml(data.orientation?.answer||'Belum terdeteksi')}</strong><br><small>${escapeHtml(data.orientation?.detail||'')}</small></td><td><span class="tag ${data.known?'':'unknown'}">${data.known?'ID kartu MATH ARENA':'Perlu diperiksa'}</span></td></tr>`).join(''):'<tr><td colspan="5" class="empty">Belum ada kartu yang dipindai.</td></tr>';
 }
 function escapeHtml(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 async function startScanner(){
@@ -83,7 +120,7 @@ async function startScanner(){
        await video.play();
        mode='multi'; scanning=true; $('cameraHint').classList.add('hidden');
        $('stopBtn').disabled=false; $('startBtn').textContent='KAMERA AKTIF';
-       $('modeNote').textContent='Mode multi-QR aktif melalui Barcode Detection API browser. Jumlah kode yang terbaca per bingkai bergantung pada kamera, ukuran QR, jarak, cahaya, dan dukungan perangkat.';
+       $('modeNote').textContent='Mode multi-QR aktif. Scanner juga mencoba mendeteksi penanda orientasi pada empat sudut kartu; hasil A/B/C/D masih perlu divalidasi dengan uji kartu.';
        setStatus('Kamera aktif. Arahkan ke beberapa kartu QR dalam satu bingkai.','good');
        scanLoop(); return;
      }
