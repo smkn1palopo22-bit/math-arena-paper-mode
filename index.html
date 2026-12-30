@@ -1,0 +1,268 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scanner LJK - MATH ARENA</title>
+
+<script src="https://unpkg.com/html5-qrcode"></script>
+
+<style>
+*{box-sizing:border-box}
+body{
+  margin:0;
+  font-family:Arial,sans-serif;
+  background:#f1f5f9;
+  color:#172033;
+}
+header{
+  background:#172554;
+  color:white;
+  padding:20px 16px;
+  text-align:center;
+}
+header h2{margin:0;font-size:22px}
+header p{margin:7px 0 0;font-size:13px;color:#cbd5e1}
+main{
+  width:min(100% - 24px,600px);
+  margin:20px auto;
+}
+.card{
+  background:white;
+  padding:18px;
+  border-radius:15px;
+  box-shadow:0 3px 12px #0000000d;
+  margin-bottom:15px;
+}
+.status{
+  padding:12px;
+  background:#eff6ff;
+  color:#1d4ed8;
+  border-radius:9px;
+  font-size:14px;
+  text-align:center;
+}
+#reader{
+  width:100%;
+  overflow:hidden;
+  border-radius:12px;
+  margin-top:15px;
+}
+button{
+  border:0;
+  border-radius:10px;
+  padding:14px 16px;
+  font-size:15px;
+  font-weight:bold;
+  cursor:pointer;
+}
+.primary{
+  background:#2563eb;
+  color:white;
+  width:100%;
+  margin-top:14px;
+}
+.stop{
+  background:#dc2626;
+  color:white;
+  width:100%;
+  margin-top:9px;
+}
+button:disabled{opacity:.5}
+.result{
+  background:#f0fdf4;
+  border:1px solid #bbf7d0;
+  border-radius:10px;
+  padding:13px;
+  margin-top:12px;
+  overflow-wrap:anywhere;
+}
+.result b{color:#15803d}
+#scanValue{
+  font-size:18px;
+  font-weight:bold;
+  margin-top:8px;
+}
+.history{
+  font-size:13px;
+  line-height:1.8;
+  overflow-wrap:anywhere;
+}
+.muted{color:#64748b;font-size:13px}
+footer{
+  text-align:center;
+  color:#64748b;
+  font-size:12px;
+  padding:15px;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <h2>📷 MATH ARENA</h2>
+  <p>SCANNER LJK DIGITAL</p>
+</header>
+
+<main>
+
+  <section class="card">
+    <h3>Scanner Kartu Jawaban</h3>
+    <div class="status" id="status">
+      Kamera belum diaktifkan.
+    </div>
+
+    <div id="reader"></div>
+
+    <button class="primary" id="startBtn" onclick="startScanner()">
+      AKTIFKAN KAMERA
+    </button>
+
+    <button class="stop" id="stopBtn" onclick="stopScanner()" disabled>
+      HENTIKAN KAMERA
+    </button>
+  </section>
+
+  <section class="card">
+    <h3>Hasil Pemindaian</h3>
+    <div class="muted">QR Code terakhir yang berhasil dibaca:</div>
+
+    <div class="result">
+      <b>HASIL TERBACA</b>
+      <div id="scanValue">Belum ada hasil.</div>
+    </div>
+
+    <p class="muted" id="scanCount">Jumlah QR terbaca: 0</p>
+  </section>
+
+  <section class="card">
+    <h3>Riwayat Pemindaian</h3>
+    <div class="history" id="history">
+      Belum ada kartu yang dipindai.
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  MATH ARENA · SMK NEGERI 1 PALOPO
+</footer>
+
+<script>
+let scanner = null;
+let scanning = false;
+let totalScan = 0;
+let lastCode = "";
+let lastTime = 0;
+const scannedCodes = [];
+
+function setStatus(message){
+  document.getElementById("status").textContent = message;
+}
+
+async function startScanner(){
+  if(scanning)return;
+
+  if(typeof Html5Qrcode === "undefined"){
+    setStatus("Pustaka scanner gagal dimuat. Periksa koneksi internet.");
+    return;
+  }
+
+  try{
+    scanner = new Html5Qrcode("reader");
+
+    setStatus("Meminta izin kamera...");
+
+    await scanner.start(
+      {facingMode:"environment"},
+      {
+        fps:10,
+        qrbox:function(width,height){
+          const size=Math.min(width,height,280);
+          return {width:size,height:size};
+        },
+        aspectRatio:1
+      },
+      onScanSuccess,
+      function(){}
+    );
+
+    scanning=true;
+    document.getElementById("startBtn").disabled=true;
+    document.getElementById("stopBtn").disabled=false;
+
+    setStatus("Kamera aktif. Arahkan ke QR Code kartu siswa.");
+
+  }catch(error){
+    console.error(error);
+    scanner=null;
+    setStatus("Kamera gagal dibuka. Izinkan akses kamera dan pastikan menggunakan HTTPS.");
+  }
+}
+
+function onScanSuccess(decodedText){
+  const code=String(decodedText||"").trim();
+  if(!code)return;
+
+  const now=Date.now();
+
+  // Abaikan QR yang sama jika terbaca berulang dalam 3 detik.
+  if(code===lastCode && now-lastTime<3000)return;
+
+  lastCode=code;
+  lastTime=now;
+
+  totalScan++;
+  scannedCodes.push(code);
+
+  document.getElementById("scanValue").textContent=code;
+  document.getElementById("scanCount").textContent=
+    "Jumlah QR terbaca: "+totalScan;
+
+  const history=document.getElementById("history");
+  history.innerHTML=scannedCodes.slice().reverse()
+    .map((item,index)=>
+      (scannedCodes.length-index)+". "+escapeHtml(item)
+    ).join("<br>");
+
+  setStatus("QR Code berhasil dibaca.");
+}
+
+function escapeHtml(value){
+  return String(value).replace(/[&<>"']/g,function(c){
+    return {
+      "&":"&amp;",
+      "<":"&lt;",
+      ">":"&gt;",
+      '"':"&quot;",
+      "'":"&#39;"
+    }[c];
+  });
+}
+
+async function stopScanner(){
+  if(!scanner)return;
+
+  try{
+    if(scanning){
+      await scanner.stop();
+      await scanner.clear();
+    }
+  }catch(error){
+    console.error(error);
+  }
+
+  scanner=null;
+  scanning=false;
+
+  document.getElementById("startBtn").disabled=false;
+  document.getElementById("stopBtn").disabled=true;
+
+  setStatus("Kamera dihentikan.");
+}
+</script>
+
+</body>
+</html>
