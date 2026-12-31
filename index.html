@@ -49,7 +49,7 @@
 <script>
 let stream=null, detector=null, scanTimer=null, scanning=false, detectBusy=false, fallbackScanner=null;
 let uniqueCards=new Map(), totalEvents=0, unknownCount=0, mode='';
-let frameCanvas=null, frameCtx=null;
+let frameCanvas=null, frameCtx=null, lastRenderAt=0;
 const orientationHistory=new Map();
 const $=id=>document.getElementById(id);
 function setStatus(text,type=''){ $('status').textContent=text; $('status').className='status'+(type?' '+type:''); }
@@ -149,7 +149,13 @@ function addDetected(code,box,cornerPoints){
   const known=cardLooksKnown(code);
   if(!known && !old)unknownCount++;
   const pos=box?Math.round(box.x+box.width/2)+', '+Math.round(box.y+box.height/2):'-';
-  const rawOrientation=box?detectCardOrientation(box,cornerPoints):{answer:'Belum terdeteksi',detail:'Mode cadangan tidak menyediakan posisi QR'};
+  let rawOrientation={answer:'Belum terdeteksi',detail:'Orientasi belum dianalisis'};
+  try {
+    if(box) rawOrientation=detectCardOrientation(box,cornerPoints);
+    else rawOrientation={answer:'Belum terdeteksi',detail:'Mode cadangan tidak menyediakan posisi QR'};
+  } catch(orientationError) {
+    console.warn('Analisis orientasi dilewati; ID QR tetap disimpan:',orientationError);
+  }
   const hist=orientationHistory.get(code)||[];
   if(rawOrientation.answer!=='Belum terdeteksi')hist.push(rawOrientation.answer);
   if(hist.length>5)hist.shift();
@@ -161,7 +167,9 @@ function addDetected(code,box,cornerPoints){
     ? {...rawOrientation,answer:ranked[0][0],detail:'Stabil dari beberapa frame'}
     : {answer:'Mendeteksi…',detail:'Mengonfirmasi orientasi…'};
   uniqueCards.set(code,{firstSeen:old?old.firstSeen:now,lastSeen:now,position:pos,known,orientation});
-  if(now-lastRenderAt>350 || !old){renderRows();updateSummary();lastRenderAt=now;} else {updateSummary();}
+  if(typeof lastRenderAt!=='number') lastRenderAt=0;
+  if(now-lastRenderAt>350 || !old){renderRows();lastRenderAt=now;}
+  updateSummary();
   setStatus('Terbaca '+uniqueCards.size+' kartu unik. Deteksi orientasi: '+orientation.answer+'.',orientation.answer==='Belum terdeteksi'?'warn':'good');
 }
 function renderRows(){
@@ -213,8 +221,12 @@ async function scanLoop(){
    }
    const results=await detector.detect(video);
    results.forEach(item=>{
-     const b=item.boundingBox;
-     addDetected(item.rawValue,b?{x:b.x,y:b.y,width:b.width,height:b.height}:null,item.cornerPoints||null);
+     try {
+       const b=item.boundingBox;
+       addDetected(item.rawValue,b?{x:b.x,y:b.y,width:b.width,height:b.height}:null,item.cornerPoints||null);
+     } catch(itemError) {
+       console.warn('QR terdeteksi tetapi gagal ditampilkan:',itemError,item&&item.rawValue);
+     }
    });
  }catch(err){console.warn('Frame tidak dapat diproses:',err);}
  finally{detectBusy=false;if(scanning)scanTimer=setTimeout(scanLoop,140);}
