@@ -101,50 +101,39 @@ function detectCardOrientation(box,cornerPoints){
   if(!Array.isArray(cornerPoints)||cornerPoints.length!==4)
     return {answer:'Belum terdeteksi',detail:'Browser tidak memberikan empat sudut QR; orientasi tidak ditebak'};
 
-  // BarcodeDetector cornerPoints are cyclic, but their first corner may
-  // vary by implementation. Test all four cyclic rotations. The four
-  // printed fiducials are positioned around the QR on the card.
   const pts=cornerPoints.map(p=>({x:Number(p.x),y:Number(p.y)}));
   if(pts.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))
     return {answer:'Belum terdeteksi',detail:'Titik sudut QR tidak valid'};
 
+  // BarcodeDetector memberikan empat sudut QR secara berurutan mengelilingi
+  // QR. Jangan menguji semua rotasi di sini: itu membuat empat kandidat
+  // memiliki skor serupa dan pemetaan huruf menjadi tidak memiliki acuan.
+  // Acuan gambar adalah sudut kiri-atas QR pada frame kamera.
+  const q=pts;
   const side=Math.min(box.width,box.height);
-  // Penanda kartu cetak 2 kartu/halaman berukuran 9 mm.
-  // QR berukuran 82 mm dan berada di tengah kartu 130 mm.
-  // Karena itu, pusat penanda atas/bawah hanya sedikit di luar QR,
-  // bukan sejauh setengah QR seperti asumsi versi sebelumnya.
   const patch=Math.max(7,side*.11);
-  const candidates=[];
-  for(let r=0;r<4;r++){
-    const q=pts.map((_,i)=>pts[(i+r)%4]);
-    // Koordinat relatif terhadap QR: kiri/kanan sekitar 0,54 lebar QR;
-    // atas sekitar 0,055 tinggi QR dan bawah sekitar 0,079 di luar QR.
-    // Uji empat rotasi karena urutan awal cornerPoints dapat berbeda.
-    const uv=[
-      {u:-.54,v:-.055,letter:'A',corner:'TL'},
-      {u:1.54,v:-.055,letter:'B',corner:'TR'},
-      {u:1.54,v:1.079,letter:'C',corner:'BR'},
-      {u:-.54,v:1.079,letter:'D',corner:'BL'}
-    ];
-    const fills=uv.map(m=>{
-      const p=pointOnQuad(q,m.u,m.v);
-      return {...m,fill:samplePatch(p.x,p.y,patch)};
-    });
-    if(fills.some(x=>x.fill===null))continue;
-    // Compare the four possible marker locations. The solid square has
-    // higher black occupancy than the circle, triangle and hollow marker.
-    const ranked=[...fills].sort((a,b)=>b.fill-a.fill);
-    const best=ranked[0], gap=best.fill-ranked[1].fill;
-    candidates.push({letter:best.letter,score:best.fill+gap,fill:best.fill,gap,corner:best.corner});
-  }
-  if(!candidates.length)
+  const markerLocations=[
+    {u:-.54,v:-.055,letter:'A',corner:'TL'},
+    {u:1.54,v:-.055,letter:'B',corner:'TR'},
+    {u:1.54,v:1.079,letter:'C',corner:'BR'},
+    {u:-.54,v:1.079,letter:'D',corner:'BL'}
+  ];
+  const fills=markerLocations.map(m=>{
+    const p=pointOnQuad(q,m.u,m.v);
+    return {...m,fill:samplePatch(p.x,p.y,patch)};
+  });
+  if(fills.some(x=>x.fill===null))
     return {answer:'Belum terdeteksi',detail:'Penanda berada di luar bingkai kamera'};
-  candidates.sort((a,b)=>b.score-a.score);
-  const best=candidates[0], next=candidates[1];
-  if(best.fill>=.48 && best.gap>=.10 && (!next||best.score-next.score>=.06)){
-    return {answer:best.letter,detail:'Pola penanda terdeteksi · '+best.corner,confidence:Math.round(best.score*50)};
+
+  // Penanda kotak penuh memiliki area hitam paling besar. Lingkaran,
+  // segitiga, dan kotak berlubang memiliki proporsi hitam lebih rendah.
+  const ranked=[...fills].sort((a,b)=>b.fill-a.fill);
+  const best=ranked[0], second=ranked[1];
+  const gap=best.fill-second.fill;
+  if(best.fill>=.68 && gap>=.16){
+    return {answer:best.letter,detail:'Kotak penuh terdeteksi · '+best.corner,confidence:Math.round(best.fill*100)};
   }
-  return {answer:'Belum terdeteksi',detail:'Pola penanda belum cukup meyakinkan; sistem mencoba membaca ulang',confidence:Math.round(best.fill*100)};
+  return {answer:'Belum terdeteksi',detail:'Penanda kotak penuh belum terpisah jelas dari penanda lain',confidence:Math.round(best.fill*100)};
 }
 function addDetected(code,box,cornerPoints){
   code=normalizeCardCode(code); if(!code)return;
@@ -213,8 +202,9 @@ async function scanLoop(){
  if(!video||video.readyState<2){scanTimer=setTimeout(scanLoop,250);return;}
  detectBusy=true;
  try{
-   // Salin frame ke canvas berukuran intrinsik video agar koordinat
-   // sampling marker sama dengan koordinat boundingBox dari BarcodeDetector.
+   const results=await detector.detect(video);
+   // Ambil frame setelah hasil deteksi tersedia agar sampel penanda
+   // menggunakan gambar kamera paling dekat dengan koordinat hasil QR.
    if(!frameCanvas) {
      frameCanvas=document.createElement('canvas');
      frameCtx=frameCanvas.getContext('2d',{willReadFrequently:true});
@@ -224,7 +214,6 @@ async function scanLoop(){
    if(frameCanvas.width && frameCanvas.height) {
      frameCtx.drawImage(video,0,0,frameCanvas.width,frameCanvas.height);
    }
-   const results=await detector.detect(video);
    results.forEach(item=>{
      try {
        const b=item.boundingBox;
