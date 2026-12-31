@@ -3,8 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Scanner Paper Mode - MATH ARENA V10 Pemulihan QR</title>
+<title>Scanner Paper Mode - MATH ARENA V11 QR Ganda</title>
 <script src="https://unpkg.com/html5-qrcode"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <style>
 *{box-sizing:border-box}.hidden{display:none!important}body{margin:0;font-family:Arial,sans-serif;background:#f1f5f9;color:#172033}header{background:#172554;color:#fff;padding:18px 16px;text-align:center}header h2{margin:0;font-size:22px}header p{margin:7px 0 0;font-size:13px;color:#cbd5e1}main{width:min(100% - 24px,760px);margin:18px auto}.card{background:#fff;padding:17px;border-radius:15px;box-shadow:0 3px 12px #0000000d;margin-bottom:14px}.status{padding:12px;background:#eff6ff;color:#1d4ed8;border-radius:9px;font-size:14px;text-align:center}.status.warn{background:#fff7ed;color:#9a3412}.status.good{background:#f0fdf4;color:#166534}#cameraBox{position:relative;width:100%;margin-top:13px;background:#0f172a;border-radius:12px;overflow:hidden;min-height:220px}#video{display:block;width:100%;max-height:62vh;object-fit:cover}#readerFallback{width:100%;overflow:hidden}#readerFallback video{width:100%!important}#cameraHint{padding:12px;color:#cbd5e1;text-align:center;font-size:13px}.actions{display:flex;gap:9px;flex-wrap:wrap}.actions button{flex:1;min-width:140px}button{border:0;border-radius:10px;padding:13px 15px;font-size:14px;font-weight:bold;cursor:pointer}.primary{background:#2563eb;color:#fff}.stop{background:#dc2626;color:#fff}.secondary{background:#e2e8f0;color:#172033}button:disabled{opacity:.5;cursor:not-allowed}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:12px}.stat{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:11px;text-align:center}.stat strong{display:block;font-size:23px;color:#1d4ed8}.stat span{font-size:11px;color:#64748b}.note{font-size:12px;color:#64748b;line-height:1.5;margin:10px 0 0}.table-wrap{overflow:auto}.scan-table{width:100%;border-collapse:collapse;margin-top:10px}.scan-table th,.scan-table td{padding:9px 7px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px}.scan-table th{color:#475569}.empty{color:#64748b;font-size:13px;padding:15px 0}.tag{display:inline-block;padding:3px 7px;border-radius:20px;background:#e0f2fe;color:#075985;font-size:11px}.tag.unknown{background:#ffedd5;color:#9a3412}.muted{color:#64748b;font-size:13px}footer{text-align:center;color:#64748b;font-size:12px;padding:15px}
 </style>
@@ -45,11 +46,11 @@
 <p class="note"><strong>Catatan uji:</strong> pembacaan beberapa QR dipertahankan. Orientasi dibaca dari pola penanda kartu dan diverifikasi melalui beberapa frame. Jika browser tidak menyediakan sudut QR atau pola tidak konsisten, sistem tidak menebak jawaban.</p>
 </section>
 </main>
-<footer>MATH ARENA · V10 PEMULIHAN QR · SMK NEGERI 1 PALOPO</footer>
+<footer>MATH ARENA · V11 QR GANDA · SMK NEGERI 1 PALOPO</footer>
 <script>
 let stream=null, detector=null, scanTimer=null, scanning=false, detectBusy=false, fallbackScanner=null;
 let uniqueCards=new Map(), totalEvents=0, unknownCount=0, mode='';
-let frameCanvas=null, frameCtx=null, framePixels=null, lastRenderAt=0, patternCandidates=[];
+let frameCanvas=null, frameCtx=null, framePixels=null, lastRenderAt=0, patternCandidates=[], jsQrLastAt=0;
 const orientationHistory=new Map();
 const $=id=>document.getElementById(id);
 function setStatus(text,type=''){ $('status').textContent=text; $('status').className='status'+(type?' '+type:''); }
@@ -218,7 +219,7 @@ async function startScanner(){
        await video.play();
        mode='multi'; scanning=true; $('cameraHint').classList.add('hidden');
        $('stopBtn').disabled=false; $('startBtn').textContent='KAMERA AKTIF';
-       $('modeNote').textContent='Mode multi-QR bawaan browser aktif. Pembacaan QR menggunakan detektor bawaan; pola geometris dianalisis terpisah untuk menentukan A/B/C/D.';
+       $('modeNote').textContent='Mode multi-QR aktif. Kamera menggunakan resolusi lebih ringan dan orientasi dikonfirmasi dari beberapa pembacaan singkat. Hasil orientasi harus diuji dengan kartu diputar sebelum digunakan untuk penilaian.';
        setStatus('Kamera aktif. Arahkan ke beberapa kartu QR dalam satu bingkai.','good');
        scanLoop(); return;
      }
@@ -276,8 +277,24 @@ async function scanFallbackPattern(){
      frameCtx.drawImage(video,0,0,frameCanvas.width,frameCanvas.height);
      framePixels=frameCtx.getImageData(0,0,frameCanvas.width,frameCanvas.height);
      buildPatternCandidates();
+
+     // Decoder kedua membaca seluruh frame video secara langsung.
+     // Tidak memotong gambar berdasarkan perkiraan posisi QR.
+     if(typeof jsQR==='function' && Date.now()-jsQrLastAt>=220){
+       jsQrLastAt=Date.now();
+       const decoded=jsQR(framePixels.data,frameCanvas.width,frameCanvas.height,
+                          {inversionAttempts:'attemptBoth'});
+       if(decoded && decoded.data){
+         const pts=[decoded.location.topLeftCorner,decoded.location.topRightCorner,
+                    decoded.location.bottomRightCorner,decoded.location.bottomLeftCorner];
+         const xs=pts.map(p=>p.x), ys=pts.map(p=>p.y);
+         const left=Math.min(...xs), top=Math.min(...ys);
+         const right=Math.max(...xs), bottom=Math.max(...ys);
+         addDetected(decoded.data,{x:left,y:top,width:right-left,height:bottom-top},pts);
+       }
+     }
    }
- }catch(err){console.warn('Analisis pola mode cadangan:',err);}
+ }catch(err){console.warn('Analisis pola / decoder QR kedua:',err);}
  finally{if(scanning&&mode==='single')scanTimer=setTimeout(scanFallbackPattern,150);}
 }
 async function startFallback(){
@@ -287,7 +304,7 @@ async function startFallback(){
  await fallbackScanner.start({facingMode:'environment'},{fps:10,aspectRatio:1.5},(text)=>addDetected(text,null),()=>{});
  mode='single';scanning=true;$('stopBtn').disabled=false;$('startBtn').textContent='KAMERA AKTIF';
  scanFallbackPattern();
- $('modeNote').textContent='Mode pemulihan V8.2 aktif: pembaca QR cadangan yang telah berhasil digunakan dipertahankan. Mode ini membaca satu QR pada satu waktu; pemindaian banyak kartu sekaligus belum aktif pada perangkat ini.';
+ $('modeNote').textContent='Perangkat ini tidak menyediakan pembaca multi-QR bawaan. Mode cadangan memakai dua jalur pembaca QR: html5-qrcode dan decoder frame penuh. Pemindaian banyak kartu sekaligus belum dijamin pada perangkat ini.';
  setStatus('Kamera aktif dalam mode cadangan satu QR.','warn');
 }
 async function cleanupCamera(){
