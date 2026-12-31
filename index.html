@@ -40,8 +40,9 @@
 <div class="table-wrap"><table class="scan-table"><thead><tr><th>No.</th><th>ID QR</th><th>Posisi kamera</th><th>Orientasi / Jawaban</th><th>Status</th></tr></thead><tbody id="scanRows"><tr><td colspan="5" class="empty">Belum ada kartu yang dipindai.</td></tr></tbody></table></div>
 </section>
 <section class="card">
-<h3>Batas kemampuan tahap ini</h3>
-<p class="note">Tahap ini menguji pembacaan beberapa QR dalam satu bingkai dan pencatatan ID kartu. Sistem belum menentukan jawaban A/B/C/D dan belum mencocokkan kartu dengan daftar siswa atau menyimpan jawaban ke Google Sheets. Penentuan arah jawaban memerlukan desain kartu dengan penanda orientasi yang dapat dikenali kamera.</p>
+<h3>Cara membaca jawaban</h3>
+<p class="note">Putar kartu sehingga pilihan yang dipilih berada di sisi atas. Dalam posisi normal, penanda kotak penuh berada di kiri atas = A. Jika kartu diputar searah jarum jam, kotak penuh berpindah ke kanan atas = B, kanan bawah = C, dan kiri bawah = D. Tabel hanya menampilkan huruf jika pola penanda cukup jelas; selain itu tertulis “Belum terdeteksi”, bukan menebak jawaban.</p>
+<p class="note"><strong>Catatan uji:</strong> pembacaan beberapa QR dipertahankan. Pembacaan A/B/C/D pada versi ini masih tahap uji kamera dan perlu diverifikasi dengan kartu diputar pada layar atau kartu fisik.</p>
 </section>
 </main>
 <footer>MATH ARENA · SMK NEGERI 1 PALOPO</footer>
@@ -67,27 +68,33 @@ function sampleMarkerOccupancy(cx,cy,size){
   return black/total;
 }
 function detectCardOrientation(box){
-  if(!box || !frameCtx) return {answer:'Belum terdeteksi',detail:'Posisi QR tidak tersedia'};
+  if(!box || !frameCtx || !frameCanvas) {
+    return {answer:'Belum terdeteksi',detail:'Data posisi QR atau bingkai kamera belum tersedia'};
+  }
+  // Ukuran berdasarkan desain kartu cetak 2 per halaman: QR 82 mm,
+  // marker 9 mm pada tepi kartu. Offset pusat marker terhadap QR
+  // sekitar 1,04 x lebar QR dan 0,57 x tinggi QR.
   const w=box.width, h=box.height, cx=box.x+w/2, cy=box.y+h/2;
-  // Marker pada desain kartu berada di luar empat sudut QR.
-  // Empat titik relatif ini mengikuti proporsi desain kartu generator V2.
-  const dx=w*0.86, dy=h*0.64, patch=Math.max(10,Math.min(w,h)*0.17);
+  const dx=w*1.04, dy=h*0.57;
+  const patch=Math.max(6,Math.min(w,h)*0.085);
   const spots=[
-    {name:'TL',x:cx-dx,y:cy-dy,answer:'A'},
-    {name:'TR',x:cx+dx,y:cy-dy,answer:'B'},
-    {name:'BR',x:cx+dx,y:cy+dy,answer:'C'},
-    {name:'BL',x:cx-dx,y:cy+dy,answer:'D'}
+    {corner:'TL',x:cx-dx,y:cy-dy,answer:'A'},
+    {corner:'TR',x:cx+dx,y:cy-dy,answer:'B'},
+    {corner:'BR',x:cx+dx,y:cy+dy,answer:'C'},
+    {corner:'BL',x:cx-dx,y:cy+dy,answer:'D'}
   ];
   const values=spots.map(s=>({...s,fill:sampleMarkerOccupancy(s.x,s.y,patch)}));
-  if(values.some(v=>v.fill===null)) return {answer:'Belum terdeteksi',detail:'Penanda berada di luar bingkai kamera'};
-  // Kotak penuh (penanda orientasi utama) memiliki kepadatan hitam paling tinggi.
-  // Lingkaran, segitiga, dan kotak berlubang memiliki area putih sehingga nilainya lebih rendah.
+  if(values.some(v=>v.fill===null)) {
+    return {answer:'Belum terdeteksi',detail:'Penanda kartu berada di luar bingkai kamera'};
+  }
+  // Kotak penuh (penanda kiri atas kartu pada posisi normal) lebih
+  // padat hitam daripada lingkaran, segitiga, dan kotak berlubang.
   const ranked=[...values].sort((a,b)=>b.fill-a.fill);
   const best=ranked[0], second=ranked[1];
-  if(best.fill>=0.72 && best.fill-second.fill>=0.13){
-    return {answer:best.answer,detail:'Penanda kotak penuh terdeteksi di '+best.name,confidence:best.fill};
+  if(best.fill>=0.78 && best.fill-second.fill>=0.12){
+    return {answer:best.answer,detail:'Penanda kotak penuh terdeteksi di '+best.corner,confidence:Math.round(best.fill*100)};
   }
-  return {answer:'Belum terdeteksi',detail:'Pola penanda belum cukup jelas',confidence:best.fill};
+  return {answer:'Belum terdeteksi',detail:'Pola penanda belum cukup jelas; posisikan seluruh kartu di kamera',confidence:Math.round(best.fill*100)};
 }
 function addDetected(code,box){
   code=normalizeCardCode(code); if(!code)return;
@@ -120,7 +127,7 @@ async function startScanner(){
        await video.play();
        mode='multi'; scanning=true; $('cameraHint').classList.add('hidden');
        $('stopBtn').disabled=false; $('startBtn').textContent='KAMERA AKTIF';
-       $('modeNote').textContent='Mode multi-QR aktif. Scanner juga mencoba mendeteksi penanda orientasi pada empat sudut kartu; hasil A/B/C/D masih perlu divalidasi dengan uji kartu.';
+       $('modeNote').textContent='Mode multi-QR aktif. Sistem membaca ID QR dan menguji posisi penanda kotak penuh untuk memperkirakan A/B/C/D. Hasil orientasi harus diuji dengan kartu diputar sebelum digunakan untuk penilaian.';
        setStatus('Kamera aktif. Arahkan ke beberapa kartu QR dalam satu bingkai.','good');
        scanLoop(); return;
      }
@@ -138,6 +145,17 @@ async function scanLoop(){
  if(!video||video.readyState<2){scanTimer=setTimeout(scanLoop,250);return;}
  detectBusy=true;
  try{
+   // Salin frame ke canvas berukuran intrinsik video agar koordinat
+   // sampling marker sama dengan koordinat boundingBox dari BarcodeDetector.
+   if(!frameCanvas) {
+     frameCanvas=document.createElement('canvas');
+     frameCtx=frameCanvas.getContext('2d',{willReadFrequently:true});
+   }
+   frameCanvas.width=video.videoWidth;
+   frameCanvas.height=video.videoHeight;
+   if(frameCanvas.width && frameCanvas.height) {
+     frameCtx.drawImage(video,0,0,frameCanvas.width,frameCanvas.height);
+   }
    const results=await detector.detect(video);
    results.forEach(item=>{
      const b=item.boundingBox;
