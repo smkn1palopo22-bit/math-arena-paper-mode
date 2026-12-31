@@ -152,16 +152,16 @@ function addDetected(code,box,cornerPoints){
   const rawOrientation=box?detectCardOrientation(box,cornerPoints):{answer:'Belum terdeteksi',detail:'Mode cadangan tidak menyediakan posisi QR'};
   const hist=orientationHistory.get(code)||[];
   if(rawOrientation.answer!=='Belum terdeteksi')hist.push(rawOrientation.answer);
-  if(hist.length>9)hist.shift();
+  if(hist.length>5)hist.shift();
   orientationHistory.set(code,hist);
   const counts={A:0,B:0,C:0,D:0}; hist.forEach(v=>counts[v]++);
   const ranked=Object.entries(counts).sort((a,b)=>b[1]-a[1]);
-  const stable=ranked[0][1]>=5 && ranked[0][1]-ranked[1][1]>=3;
+  const stable=ranked[0][1]>=3 && ranked[0][1]-ranked[1][1]>=2;
   const orientation=stable
     ? {...rawOrientation,answer:ranked[0][0],detail:'Stabil dari beberapa frame'}
-    : {answer:'Mendeteksi…',detail:'Menunggu pembacaan orientasi yang konsisten'};
+    : {answer:'Mendeteksi…',detail:'Mengonfirmasi orientasi…'};
   uniqueCards.set(code,{firstSeen:old?old.firstSeen:now,lastSeen:now,position:pos,known,orientation});
-  renderRows(); updateSummary();
+  if(now-lastRenderAt>350 || !old){renderRows();updateSummary();lastRenderAt=now;} else {updateSummary();}
   setStatus('Terbaca '+uniqueCards.size+' kartu unik. Deteksi orientasi: '+orientation.answer+'.',orientation.answer==='Belum terdeteksi'?'warn':'good');
 }
 function renderRows(){
@@ -177,12 +177,12 @@ async function startScanner(){
      const formats=await BarcodeDetector.getSupportedFormats();
      if(formats.includes('qr_code')){
        detector=new BarcodeDetector({formats:['qr_code']});
-       stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
+       stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
        const video=$('video'); video.srcObject=stream; video.classList.remove('hidden'); $('readerFallback').classList.add('hidden');
        await video.play();
        mode='multi'; scanning=true; $('cameraHint').classList.add('hidden');
        $('stopBtn').disabled=false; $('startBtn').textContent='KAMERA AKTIF';
-       $('modeNote').textContent='Mode multi-QR aktif. Sistem membaca ID QR, memeriksa pola penanda kartu dari beberapa frame, dan menstabilkan hasil A/B/C/D. Hasil orientasi harus diuji dengan kartu diputar sebelum digunakan untuk penilaian.';
+       $('modeNote').textContent='Mode multi-QR aktif. Kamera menggunakan resolusi lebih ringan dan orientasi dikonfirmasi dari beberapa pembacaan singkat. Hasil orientasi harus diuji dengan kartu diputar sebelum digunakan untuk penilaian.';
        setStatus('Kamera aktif. Arahkan ke beberapa kartu QR dalam satu bingkai.','good');
        scanLoop(); return;
      }
@@ -217,7 +217,7 @@ async function scanLoop(){
      addDetected(item.rawValue,b?{x:b.x,y:b.y,width:b.width,height:b.height}:null,item.cornerPoints||null);
    });
  }catch(err){console.warn('Frame tidak dapat diproses:',err);}
- finally{detectBusy=false;if(scanning)scanTimer=setTimeout(scanLoop,220);}
+ finally{detectBusy=false;if(scanning)scanTimer=setTimeout(scanLoop,140);}
 }
 async function startFallback(){
  if(typeof Html5Qrcode==='undefined')throw new Error('Pustaka pembaca QR cadangan tidak berhasil dimuat.');
