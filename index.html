@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Scanner Paper Mode - MATH ARENA</title>
+<title>Scanner Paper Mode - MATH ARENA V7</title>
 <script src="https://unpkg.com/html5-qrcode"></script>
 <style>
 *{box-sizing:border-box}.hidden{display:none!important}body{margin:0;font-family:Arial,sans-serif;background:#f1f5f9;color:#172033}header{background:#172554;color:#fff;padding:18px 16px;text-align:center}header h2{margin:0;font-size:22px}header p{margin:7px 0 0;font-size:13px;color:#cbd5e1}main{width:min(100% - 24px,760px);margin:18px auto}.card{background:#fff;padding:17px;border-radius:15px;box-shadow:0 3px 12px #0000000d;margin-bottom:14px}.status{padding:12px;background:#eff6ff;color:#1d4ed8;border-radius:9px;font-size:14px;text-align:center}.status.warn{background:#fff7ed;color:#9a3412}.status.good{background:#f0fdf4;color:#166534}#cameraBox{position:relative;width:100%;margin-top:13px;background:#0f172a;border-radius:12px;overflow:hidden;min-height:220px}#video{display:block;width:100%;max-height:62vh;object-fit:cover}#readerFallback{width:100%;overflow:hidden}#readerFallback video{width:100%!important}#cameraHint{padding:12px;color:#cbd5e1;text-align:center;font-size:13px}.actions{display:flex;gap:9px;flex-wrap:wrap}.actions button{flex:1;min-width:140px}button{border:0;border-radius:10px;padding:13px 15px;font-size:14px;font-weight:bold;cursor:pointer}.primary{background:#2563eb;color:#fff}.stop{background:#dc2626;color:#fff}.secondary{background:#e2e8f0;color:#172033}button:disabled{opacity:.5;cursor:not-allowed}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:12px}.stat{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:11px;text-align:center}.stat strong{display:block;font-size:23px;color:#1d4ed8}.stat span{font-size:11px;color:#64748b}.note{font-size:12px;color:#64748b;line-height:1.5;margin:10px 0 0}.table-wrap{overflow:auto}.scan-table{width:100%;border-collapse:collapse;margin-top:10px}.scan-table th,.scan-table td{padding:9px 7px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px}.scan-table th{color:#475569}.empty{color:#64748b;font-size:13px;padding:15px 0}.tag{display:inline-block;padding:3px 7px;border-radius:20px;background:#e0f2fe;color:#075985;font-size:11px}.tag.unknown{background:#ffedd5;color:#9a3412}.muted{color:#64748b;font-size:13px}footer{text-align:center;color:#64748b;font-size:12px;padding:15px}
 </style>
 </head>
 <body>
-<header><h2>📷 MATH ARENA</h2><p>SCANNER PAPER MODE · PEMBACAAN BANYAK KARTU</p></header>
+<header><h2>📷 MATH ARENA</h2><p>SCANNER PAPER MODE V7 · POLA GEOMETRIS</p></header>
 <main>
 <section class="card">
 <h3>Pemindaian Kartu QR</h3>
@@ -40,8 +40,8 @@
 <div class="table-wrap"><table class="scan-table"><thead><tr><th>No.</th><th>ID QR</th><th>Posisi kamera</th><th>Orientasi / Jawaban</th><th>Status</th></tr></thead><tbody id="scanRows"><tr><td colspan="5" class="empty">Belum ada kartu yang dipindai.</td></tr></tbody></table></div>
 </section>
 <section class="card">
-<h3>Cara membaca jawaban</h3>
-<p class="note">Putar kartu sehingga pilihan yang dipilih berada di sisi atas. Dalam posisi normal, penanda kotak penuh berada di kiri atas = A. Jika kartu diputar searah jarum jam, kotak penuh berpindah ke kanan atas = B, kanan bawah = C, dan kiri bawah = D. Tabel hanya menampilkan huruf jika pola penanda cukup jelas; selain itu tertulis “Belum terdeteksi”, bukan menebak jawaban.</p>
+<h3>Cara membaca pola geometris</h3>
+<p class="note">Scanner V7 membaca QR identitas kecil dan mencocokkan pola geometris besar di atas QR. Huruf A/B/C/D ditentukan dari rotasi pola. Arahkan seluruh kartu ke kamera; pola harus terlihat utuh. Prototipe ini perlu diuji pada satu kartu sebelum digunakan untuk seluruh kelas.</p>
 <p class="note"><strong>Catatan uji:</strong> pembacaan beberapa QR dipertahankan. Orientasi dibaca dari pola penanda kartu dan diverifikasi melalui beberapa frame. Jika browser tidak menyediakan sudut QR atau pola tidak konsisten, sistem tidak menebak jawaban.</p>
 </section>
 </main>
@@ -56,84 +56,71 @@ function setStatus(text,type=''){ $('status').textContent=text; $('status').clas
 function normalizeCardCode(raw){return String(raw||'').trim();}
 function cardLooksKnown(code){return /^MA-CARD-\d{3,}$/i.test(code);}
 function updateSummary(){ $('uniqueCount').textContent=uniqueCards.size; $('eventCount').textContent=totalEvents; $('unknownCount').textContent=unknownCount; }
-function sampleMarkerOccupancy(cx,cy,size){
-  if(!frameCtx || !frameCanvas) return null;
-  const x=Math.round(cx-size/2), y=Math.round(cy-size/2), w=Math.max(8,Math.round(size)), h=Math.max(8,Math.round(size));
-  if(x<0||y<0||x+w>frameCanvas.width||y+h>frameCanvas.height) return null;
-  const data=frameCtx.getImageData(x,y,w,h).data;
-  let black=0, total=w*h;
-  for(let i=0;i<data.length;i+=4){
-    const gray=(data[i]*0.299+data[i+1]*0.587+data[i+2]*0.114);
-    if(gray<95) black++;
-  }
-  return black/total;
-}
-function samplePatch(cx,cy,size){
-  if(!frameCtx || !frameCanvas) return null;
-  const x=Math.round(cx-size/2), y=Math.round(cy-size/2);
-  const w=Math.max(8,Math.round(size)), h=Math.max(8,Math.round(size));
-  if(x<0||y<0||x+w>frameCanvas.width||y+h>frameCanvas.height)return null;
-  const d=frameCtx.getImageData(x,y,w,h).data;
-  let black=0, total=w*h;
-  for(let i=0;i<d.length;i+=4){
-    const gray=d[i]*.299+d[i+1]*.587+d[i+2]*.114;
-    if(gray<105)black++;
-  }
-  return black/total;
+function grayAt(x,y){
+  if(!frameCtx||!frameCanvas)return null;
+  const ix=Math.round(x),iy=Math.round(y);
+  if(ix<0||iy<0||ix>=frameCanvas.width||iy>=frameCanvas.height)return null;
+  const d=frameCtx.getImageData(ix,iy,1,1).data;
+  return d[0]*.299+d[1]*.587+d[2]*.114;
 }
 function pointOnQuad(q,u,v){
-  // Bilinear interpolation/extrapolation. q is cyclic clockwise.
   const [p0,p1,p2,p3]=q;
   return {
     x:(1-u)*(1-v)*p0.x+u*(1-v)*p1.x+u*v*p2.x+(1-u)*v*p3.x,
     y:(1-u)*(1-v)*p0.y+u*(1-v)*p1.y+u*v*p2.y+(1-u)*v*p3.y
   };
 }
-function markerScore(fill,kind){
-  if(fill===null)return -1;
-  // The solid square is intentionally the densest of the four markers.
-  if(kind==='solid')return fill;
-  return 1-fill;
+function templateBlack(x,y){
+  // Pola prototipe V3: bidang hitam; empat bentuk putih asimetris.
+  if(x>=0.12&&x<=0.29&&y>=0.12&&y<=0.29)return false;
+  if(x>=0.39&&x<=0.80&&y>=0.24&&y<=0.41)return false;
+  if(x>=0.12&&x<=0.29&&y>=0.47&&y<=0.88)return false;
+  if(x>=0.455&&x<=0.815&&y>=0.695&&y<=0.88)return false;
+  return true;
+}
+function samplePatternCandidate(q,rotation){
+  // QR kecil berada di bawah pola. Perkiraan rasio desain kartu V3:
+  // pola 66 mm, QR 19 mm, jarak pusat pola-QR sekitar 50 mm.
+  // Transformasi dilakukan pada bidang QR agar perspektif/kemiringan ringan
+  // tetap diperhitungkan. Uji empat kemungkinan arah pola.
+  const size=19/66; // QR-width / pattern-width
+  const left=-1.24, top=-3.84;
+  let good=0,total=0;
+  const N=22;
+  for(let gy=0;gy<N;gy++)for(let gx=0;gx<N;gx++){
+    const x=(gx+.5)/N,y=(gy+.5)/N;
+    let rx=x,ry=y;
+    if(rotation===1){rx=y;ry=1-x;}
+    else if(rotation===2){rx=1-x;ry=1-y;}
+    else if(rotation===3){rx=1-y;ry=x;}
+    const u=left+rx*(66/19);
+    const v=top+ry*(66/19);
+    const p=pointOnQuad(q,u,v);
+    const gray=grayAt(p.x,p.y);
+    if(gray===null)continue;
+    const observed=gray<115;
+    const expected=templateBlack(x,y);
+    if(observed===expected)good++;
+    total++;
+  }
+  return total>0?good/total:0;
 }
 function detectCardOrientation(box,cornerPoints){
   if(!box||!frameCtx||!frameCanvas)
-    return {answer:'Belum terdeteksi',detail:'Koordinat gambar belum tersedia'};
+    return {answer:'Belum terdeteksi',detail:'Frame kamera belum tersedia'};
   if(!Array.isArray(cornerPoints)||cornerPoints.length!==4)
-    return {answer:'Belum terdeteksi',detail:'Browser tidak memberikan empat sudut QR; orientasi tidak ditebak'};
-
-  const pts=cornerPoints.map(p=>({x:Number(p.x),y:Number(p.y)}));
-  if(pts.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))
-    return {answer:'Belum terdeteksi',detail:'Titik sudut QR tidak valid'};
-
-  // BarcodeDetector memberikan empat sudut QR secara berurutan mengelilingi
-  // QR. Jangan menguji semua rotasi di sini: itu membuat empat kandidat
-  // memiliki skor serupa dan pemetaan huruf menjadi tidak memiliki acuan.
-  // Acuan gambar adalah sudut kiri-atas QR pada frame kamera.
-  const q=pts;
-  const side=Math.min(box.width,box.height);
-  const patch=Math.max(7,side*.11);
-  const markerLocations=[
-    {u:-.54,v:-.055,letter:'A',corner:'TL'},
-    {u:1.54,v:-.055,letter:'B',corner:'TR'},
-    {u:1.54,v:1.079,letter:'C',corner:'BR'},
-    {u:-.54,v:1.079,letter:'D',corner:'BL'}
-  ];
-  const fills=markerLocations.map(m=>{
-    const p=pointOnQuad(q,m.u,m.v);
-    return {...m,fill:samplePatch(p.x,p.y,patch)};
-  });
-  if(fills.some(x=>x.fill===null))
-    return {answer:'Belum terdeteksi',detail:'Penanda berada di luar bingkai kamera'};
-
-  // Penanda kotak penuh memiliki area hitam paling besar. Lingkaran,
-  // segitiga, dan kotak berlubang memiliki proporsi hitam lebih rendah.
-  const ranked=[...fills].sort((a,b)=>b.fill-a.fill);
-  const best=ranked[0], second=ranked[1];
-  const gap=best.fill-second.fill;
-  if(best.fill>=.68 && gap>=.16){
-    return {answer:best.letter,detail:'Kotak penuh terdeteksi · '+best.corner,confidence:Math.round(best.fill*100)};
+    return {answer:'Belum terdeteksi',detail:'Browser tidak menyediakan empat sudut QR'};
+  const q=cornerPoints.map(p=>({x:Number(p.x),y:Number(p.y)}));
+  if(q.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))
+    return {answer:'Belum terdeteksi',detail:'Koordinat sudut QR tidak valid'};
+  const scores=[0,1,2,3].map(r=>({r,score:samplePatternCandidate(q,r)})).sort((a,b)=>b.score-a.score);
+  const best=scores[0],gap=best.score-scores[1].score;
+  // Hanya mengeluarkan jawaban bila satu orientasi cocok jelas dengan pola.
+  if(best.score>=.76&&gap>=.055){
+    const letters=['A','B','C','D'];
+    return {answer:letters[best.r],detail:'Pola geometris cocok · '+Math.round(best.score*100)+'%',confidence:Math.round(best.score*100)};
   }
-  return {answer:'Belum terdeteksi',detail:'Penanda kotak penuh belum terpisah jelas dari penanda lain',confidence:Math.round(best.fill*100)};
+  return {answer:'Belum terdeteksi',detail:'Pola belum cocok kuat; skor '+Math.round(best.score*100)+'%',confidence:Math.round(best.score*100)};
 }
 function addDetected(code,box,cornerPoints){
   code=normalizeCardCode(code); if(!code)return;
@@ -202,9 +189,8 @@ async function scanLoop(){
  if(!video||video.readyState<2){scanTimer=setTimeout(scanLoop,250);return;}
  detectBusy=true;
  try{
-   const results=await detector.detect(video);
-   // Ambil frame setelah hasil deteksi tersedia agar sampel penanda
-   // menggunakan gambar kamera paling dekat dengan koordinat hasil QR.
+   // Simpan frame yang sama sebelum deteksi QR agar koordinat QR dan
+   // sampel pola geometris berasal dari citra kamera yang sama.
    if(!frameCanvas) {
      frameCanvas=document.createElement('canvas');
      frameCtx=frameCanvas.getContext('2d',{willReadFrequently:true});
@@ -214,6 +200,7 @@ async function scanLoop(){
    if(frameCanvas.width && frameCanvas.height) {
      frameCtx.drawImage(video,0,0,frameCanvas.width,frameCanvas.height);
    }
+   const results=await detector.detect(video);
    results.forEach(item=>{
      try {
        const b=item.boundingBox;
