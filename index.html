@@ -109,17 +109,22 @@ function detectCardOrientation(box,cornerPoints){
     return {answer:'Belum terdeteksi',detail:'Titik sudut QR tidak valid'};
 
   const side=Math.min(box.width,box.height);
-  const patch=Math.max(5,side*.075);
+  // Penanda kartu cetak 2 kartu/halaman berukuran 9 mm.
+  // QR berukuran 82 mm dan berada di tengah kartu 130 mm.
+  // Karena itu, pusat penanda atas/bawah hanya sedikit di luar QR,
+  // bukan sejauh setengah QR seperti asumsi versi sebelumnya.
+  const patch=Math.max(7,side*.11);
   const candidates=[];
   for(let r=0;r<4;r++){
     const q=pts.map((_,i)=>pts[(i+r)%4]);
-    // Extend the QR coordinate frame to the four outer marker centers.
-    // u/v offsets are normalized to QR width/height and work with tilt.
+    // Koordinat relatif terhadap QR: kiri/kanan sekitar 0,54 lebar QR;
+    // atas sekitar 0,055 tinggi QR dan bawah sekitar 0,079 di luar QR.
+    // Uji empat rotasi karena urutan awal cornerPoints dapat berbeda.
     const uv=[
-      {u:-.54,v:-.54,letter:'A',corner:'TL'},
-      {u:1.54,v:-.54,letter:'B',corner:'TR'},
-      {u:1.54,v:1.54,letter:'C',corner:'BR'},
-      {u:-.54,v:1.54,letter:'D',corner:'BL'}
+      {u:-.54,v:-.055,letter:'A',corner:'TL'},
+      {u:1.54,v:-.055,letter:'B',corner:'TR'},
+      {u:1.54,v:1.079,letter:'C',corner:'BR'},
+      {u:-.54,v:1.079,letter:'D',corner:'BL'}
     ];
     const fills=uv.map(m=>{
       const p=pointOnQuad(q,m.u,m.v);
