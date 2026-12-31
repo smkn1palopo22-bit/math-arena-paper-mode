@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Scanner Paper Mode - MATH ARENA V8</title>
+<title>Scanner Paper Mode - MATH ARENA V8.1</title>
 <script src="https://unpkg.com/html5-qrcode"></script>
 <style>
 *{box-sizing:border-box}.hidden{display:none!important}body{margin:0;font-family:Arial,sans-serif;background:#f1f5f9;color:#172033}header{background:#172554;color:#fff;padding:18px 16px;text-align:center}header h2{margin:0;font-size:22px}header p{margin:7px 0 0;font-size:13px;color:#cbd5e1}main{width:min(100% - 24px,760px);margin:18px auto}.card{background:#fff;padding:17px;border-radius:15px;box-shadow:0 3px 12px #0000000d;margin-bottom:14px}.status{padding:12px;background:#eff6ff;color:#1d4ed8;border-radius:9px;font-size:14px;text-align:center}.status.warn{background:#fff7ed;color:#9a3412}.status.good{background:#f0fdf4;color:#166534}#cameraBox{position:relative;width:100%;margin-top:13px;background:#0f172a;border-radius:12px;overflow:hidden;min-height:220px}#video{display:block;width:100%;max-height:62vh;object-fit:cover}#readerFallback{width:100%;overflow:hidden}#readerFallback video{width:100%!important}#cameraHint{padding:12px;color:#cbd5e1;text-align:center;font-size:13px}.actions{display:flex;gap:9px;flex-wrap:wrap}.actions button{flex:1;min-width:140px}button{border:0;border-radius:10px;padding:13px 15px;font-size:14px;font-weight:bold;cursor:pointer}.primary{background:#2563eb;color:#fff}.stop{background:#dc2626;color:#fff}.secondary{background:#e2e8f0;color:#172033}button:disabled{opacity:.5;cursor:not-allowed}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:12px}.stat{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:11px;text-align:center}.stat strong{display:block;font-size:23px;color:#1d4ed8}.stat span{font-size:11px;color:#64748b}.note{font-size:12px;color:#64748b;line-height:1.5;margin:10px 0 0}.table-wrap{overflow:auto}.scan-table{width:100%;border-collapse:collapse;margin-top:10px}.scan-table th,.scan-table td{padding:9px 7px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px}.scan-table th{color:#475569}.empty{color:#64748b;font-size:13px;padding:15px 0}.tag{display:inline-block;padding:3px 7px;border-radius:20px;background:#e0f2fe;color:#075985;font-size:11px}.tag.unknown{background:#ffedd5;color:#9a3412}.muted{color:#64748b;font-size:13px}footer{text-align:center;color:#64748b;font-size:12px;padding:15px}
 </style>
 </head>
 <body>
-<header><h2>📷 MATH ARENA</h2><p>SCANNER PAPER MODE V8 · DETEKSI BIDANG POLA</p></header>
+<header><h2>📷 MATH ARENA</h2><p>SCANNER PAPER MODE V8.1 · PERBAIKAN MODE CADANGAN</p></header>
 <main>
 <section class="card">
 <h3>Pemindaian Kartu QR</h3>
@@ -41,7 +41,7 @@
 </section>
 <section class="card">
 <h3>Cara membaca pola geometris</h3>
-<p class="note">Scanner V7 membaca QR identitas kecil dan mencocokkan pola geometris besar di atas QR. Huruf A/B/C/D ditentukan dari rotasi pola. Arahkan seluruh kartu ke kamera; pola harus terlihat utuh. V8 mencari bidang hitam persegi secara langsung pada gambar kamera, mengenali susunan bentuk putihnya, lalu memasangkan hasil pola dengan QR terdekat. QR tidak lagi menjadi acuan posisi pola.</p>
+<p class="note">Scanner V7 membaca QR identitas kecil dan mencocokkan pola geometris besar di atas QR. Huruf A/B/C/D ditentukan dari rotasi pola. Arahkan seluruh kartu ke kamera; pola harus terlihat utuh. V8.1 juga menganalisis frame video pada mode cadangan html5-qrcode yang tidak menyediakan koordinat QR. Mode cadangan tetap membaca satu kartu pada satu waktu; mode multi-kartu memerlukan dukungan BarcodeDetector.</p>
 <p class="note"><strong>Catatan uji:</strong> pembacaan beberapa QR dipertahankan. Orientasi dibaca dari pola penanda kartu dan diverifikasi melalui beberapa frame. Jika browser tidak menyediakan sudut QR atau pola tidak konsisten, sistem tidak menebak jawaban.</p>
 </section>
 </main>
@@ -138,23 +138,30 @@ function scorePatternBox(box){
   return best;
 }
 function detectCardOrientation(box){
-  if(!box||!patternCandidates.length)
-    return {answer:'Belum terdeteksi',detail:'Bidang pola hitam belum ditemukan'};
-  const qx=box.x+box.width/2,qy=box.y+box.height/2;
-  let best=null,bestDistance=Infinity;
-  for(const p of patternCandidates){
-    const dx=qx-p.cx,dy=qy-p.cy;
-    const dist=Math.hypot(dx,dy);
-    const limit=Math.max(p.width,p.height)*2.8;
-    if(dist<limit&&dist<bestDistance){best=p;bestDistance=dist;}
+  if(!patternCandidates.length)
+    return {answer:'Belum terdeteksi',detail:'Bidang pola hitam belum ditemukan pada frame kamera'};
+  let best=null;
+  if(box){
+    const qx=box.x+box.width/2,qy=box.y+box.height/2;
+    let bestDistance=Infinity;
+    for(const p of patternCandidates){
+      const dist=Math.hypot(qx-p.cx,qy-p.cy);
+      const limit=Math.max(p.width,p.height)*2.8;
+      if(dist<limit&&dist<bestDistance){best=p;bestDistance=dist;}
+    }
+  } else {
+    // Mode cadangan html5-qrcode tidak memberikan boundingBox.
+    // Karena itu gunakan pola dengan skor tertinggi yang ditemukan pada frame.
+    // Mode ini membaca satu QR/kartu pada satu waktu.
+    best=patternCandidates[0]||null;
   }
-  if(!best)return {answer:'Belum terdeteksi',detail:'QR terbaca, tetapi bidang pola kartu tidak ditemukan di dekatnya'};
+  if(!best)return {answer:'Belum terdeteksi',detail:'QR terbaca, tetapi pola kartu tidak ditemukan'};
   const answer=['A','B','C','D'][best.rotation];
   const confidence=Math.round(best.score*100);
   if(best.score>=.64){
-    return {answer,detail:'Pola persegi ditemukan · kecocokan '+confidence+'%',confidence};
+    return {answer,detail:'Pola geometris ditemukan · kecocokan '+confidence+'%',confidence};
   }
-  return {answer:'Belum terdeteksi',detail:'Bidang ditemukan, kecocokan pola '+confidence+'%',confidence};
+  return {answer:'Belum terdeteksi',detail:'Pola ditemukan, kecocokan '+confidence+'% belum cukup',confidence};
 }
 function addDetected(code,box,cornerPoints){
   code=normalizeCardCode(code); if(!code)return;
@@ -166,8 +173,7 @@ function addDetected(code,box,cornerPoints){
   const pos=box?Math.round(box.x+box.width/2)+', '+Math.round(box.y+box.height/2):'-';
   let rawOrientation={answer:'Belum terdeteksi',detail:'Orientasi belum dianalisis'};
   try {
-    if(box) rawOrientation=detectCardOrientation(box);
-    else rawOrientation={answer:'Belum terdeteksi',detail:'Mode cadangan tidak menyediakan posisi QR'};
+    rawOrientation=detectCardOrientation(box);
   } catch(orientationError) {
     console.warn('Analisis orientasi dilewati; ID QR tetap disimpan:',orientationError);
   }
@@ -248,12 +254,32 @@ async function scanLoop(){
  }catch(err){console.warn('Frame tidak dapat diproses:',err);}
  finally{detectBusy=false;if(scanning)scanTimer=setTimeout(scanLoop,140);}
 }
+async function scanFallbackPattern(){
+ if(!scanning||mode!=='single')return;
+ try{
+   const video=$('readerFallback').querySelector('video');
+   if(video&&video.readyState>=2&&video.videoWidth&&video.videoHeight){
+     if(!frameCanvas){
+       frameCanvas=document.createElement('canvas');
+       frameCtx=frameCanvas.getContext('2d',{willReadFrequently:true});
+     }
+     // Analisis pola menggunakan video yang sama dengan html5-qrcode.
+     frameCanvas.width=video.videoWidth;
+     frameCanvas.height=video.videoHeight;
+     frameCtx.drawImage(video,0,0,frameCanvas.width,frameCanvas.height);
+     framePixels=frameCtx.getImageData(0,0,frameCanvas.width,frameCanvas.height);
+     buildPatternCandidates();
+   }
+ }catch(err){console.warn('Analisis pola mode cadangan:',err);}
+ finally{if(scanning&&mode==='single')scanTimer=setTimeout(scanFallbackPattern,250);}
+}
 async function startFallback(){
  if(typeof Html5Qrcode==='undefined')throw new Error('Pustaka pembaca QR cadangan tidak berhasil dimuat.');
  $('video').classList.add('hidden'); $('readerFallback').classList.remove('hidden'); $('cameraHint').classList.add('hidden');
  fallbackScanner=new Html5Qrcode('readerFallback');
  await fallbackScanner.start({facingMode:'environment'},{fps:10,aspectRatio:1.5},(text)=>addDetected(text,null),()=>{});
  mode='single';scanning=true;$('stopBtn').disabled=false;$('startBtn').textContent='KAMERA AKTIF';
+ scanFallbackPattern();
  $('modeNote').textContent='Perangkat ini tidak menyediakan pembaca multi-QR bawaan. Mode cadangan hanya membaca satu QR pada satu waktu; belum cocok untuk pemindaian seluruh kelas sekaligus.';
  setStatus('Kamera aktif dalam mode cadangan satu QR.','warn');
 }
