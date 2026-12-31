@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Scanner Paper Mode - MATH ARENA V7.1</title>
+<title>Scanner Paper Mode - MATH ARENA V8</title>
 <script src="https://unpkg.com/html5-qrcode"></script>
 <style>
 *{box-sizing:border-box}.hidden{display:none!important}body{margin:0;font-family:Arial,sans-serif;background:#f1f5f9;color:#172033}header{background:#172554;color:#fff;padding:18px 16px;text-align:center}header h2{margin:0;font-size:22px}header p{margin:7px 0 0;font-size:13px;color:#cbd5e1}main{width:min(100% - 24px,760px);margin:18px auto}.card{background:#fff;padding:17px;border-radius:15px;box-shadow:0 3px 12px #0000000d;margin-bottom:14px}.status{padding:12px;background:#eff6ff;color:#1d4ed8;border-radius:9px;font-size:14px;text-align:center}.status.warn{background:#fff7ed;color:#9a3412}.status.good{background:#f0fdf4;color:#166534}#cameraBox{position:relative;width:100%;margin-top:13px;background:#0f172a;border-radius:12px;overflow:hidden;min-height:220px}#video{display:block;width:100%;max-height:62vh;object-fit:cover}#readerFallback{width:100%;overflow:hidden}#readerFallback video{width:100%!important}#cameraHint{padding:12px;color:#cbd5e1;text-align:center;font-size:13px}.actions{display:flex;gap:9px;flex-wrap:wrap}.actions button{flex:1;min-width:140px}button{border:0;border-radius:10px;padding:13px 15px;font-size:14px;font-weight:bold;cursor:pointer}.primary{background:#2563eb;color:#fff}.stop{background:#dc2626;color:#fff}.secondary{background:#e2e8f0;color:#172033}button:disabled{opacity:.5;cursor:not-allowed}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:12px}.stat{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:11px;text-align:center}.stat strong{display:block;font-size:23px;color:#1d4ed8}.stat span{font-size:11px;color:#64748b}.note{font-size:12px;color:#64748b;line-height:1.5;margin:10px 0 0}.table-wrap{overflow:auto}.scan-table{width:100%;border-collapse:collapse;margin-top:10px}.scan-table th,.scan-table td{padding:9px 7px;border-bottom:1px solid #e2e8f0;text-align:left;font-size:13px}.scan-table th{color:#475569}.empty{color:#64748b;font-size:13px;padding:15px 0}.tag{display:inline-block;padding:3px 7px;border-radius:20px;background:#e0f2fe;color:#075985;font-size:11px}.tag.unknown{background:#ffedd5;color:#9a3412}.muted{color:#64748b;font-size:13px}footer{text-align:center;color:#64748b;font-size:12px;padding:15px}
 </style>
 </head>
 <body>
-<header><h2>📷 MATH ARENA</h2><p>SCANNER PAPER MODE V7.1 · DIAGNOSTIK POLA</p></header>
+<header><h2>📷 MATH ARENA</h2><p>SCANNER PAPER MODE V8 · DETEKSI BIDANG POLA</p></header>
 <main>
 <section class="card">
 <h3>Pemindaian Kartu QR</h3>
@@ -41,7 +41,7 @@
 </section>
 <section class="card">
 <h3>Cara membaca pola geometris</h3>
-<p class="note">Scanner V7 membaca QR identitas kecil dan mencocokkan pola geometris besar di atas QR. Huruf A/B/C/D ditentukan dari rotasi pola. Arahkan seluruh kartu ke kamera; pola harus terlihat utuh. V7.1 menampilkan skor kecocokan empat arah untuk membantu memastikan apakah area pola terbaca dengan benar.</p>
+<p class="note">Scanner V7 membaca QR identitas kecil dan mencocokkan pola geometris besar di atas QR. Huruf A/B/C/D ditentukan dari rotasi pola. Arahkan seluruh kartu ke kamera; pola harus terlihat utuh. V8 mencari bidang hitam persegi secara langsung pada gambar kamera, mengenali susunan bentuk putihnya, lalu memasangkan hasil pola dengan QR terdekat. QR tidak lagi menjadi acuan posisi pola.</p>
 <p class="note"><strong>Catatan uji:</strong> pembacaan beberapa QR dipertahankan. Orientasi dibaca dari pola penanda kartu dan diverifikasi melalui beberapa frame. Jika browser tidak menyediakan sudut QR atau pola tidak konsisten, sistem tidak menebak jawaban.</p>
 </section>
 </main>
@@ -49,68 +49,112 @@
 <script>
 let stream=null, detector=null, scanTimer=null, scanning=false, detectBusy=false, fallbackScanner=null;
 let uniqueCards=new Map(), totalEvents=0, unknownCount=0, mode='';
-let frameCanvas=null, frameCtx=null, framePixels=null, lastRenderAt=0;
+let frameCanvas=null, frameCtx=null, framePixels=null, lastRenderAt=0, patternCandidates=[];
 const orientationHistory=new Map();
 const $=id=>document.getElementById(id);
 function setStatus(text,type=''){ $('status').textContent=text; $('status').className='status'+(type?' '+type:''); }
 function normalizeCardCode(raw){return String(raw||'').trim();}
 function cardLooksKnown(code){return /^MA-CARD-\d{3,}$/i.test(code);}
 function updateSummary(){ $('uniqueCount').textContent=uniqueCards.size; $('eventCount').textContent=totalEvents; $('unknownCount').textContent=unknownCount; }
-function grayAt(x,y){
-  if(!framePixels||!frameCanvas)return null;
-  const ix=Math.round(x),iy=Math.round(y);
-  if(ix<0||iy<0||ix>=frameCanvas.width||iy>=frameCanvas.height)return null;
-  const i=(iy*frameCanvas.width+ix)*4;
-  const d=framePixels.data;
-  return d[i]*.299+d[i+1]*.587+d[i+2]*.114;
-}
-function pointOnQuad(q,u,v){
-  const [p0,p1,p2,p3]=q;
-  return {
-    x:(1-u)*(1-v)*p0.x+u*(1-v)*p1.x+u*v*p2.x+(1-u)*v*p3.x,
-    y:(1-u)*(1-v)*p0.y+u*(1-v)*p1.y+u*v*p2.y+(1-u)*v*p3.y
-  };
-}
 function templateBlack(x,y){
-  if(x>=0.12&&x<=0.29&&y>=0.12&&y<=0.29)return false;
-  if(x>=0.39&&x<=0.80&&y>=0.24&&y<=0.41)return false;
-  if(x>=0.12&&x<=0.29&&y>=0.47&&y<=0.88)return false;
-  if(x>=0.455&&x<=0.815&&y>=0.695&&y<=0.88)return false;
+  // Pola yang dicetak pada generator kartu V3, dalam koordinat 0..1.
+  if(x>=.12&&x<=.29&&y>=.12&&y<=.29)return false;
+  if(x>=.39&&x<=.80&&y>=.24&&y<=.41)return false;
+  if(x>=.12&&x<=.29&&y>=.47&&y<=.88)return false;
+  if(x>=.455&&x<=.815&&y>=.695&&y<=.88)return false;
   return true;
 }
-function samplePatternCandidate(q,rotation){
-  const left=-1.24,top=-3.84,scale=66/19;
-  let good=0,total=0;
-  const N=24;
-  for(let gy=0;gy<N;gy++)for(let gx=0;gx<N;gx++){
-    const x=(gx+.5)/N,y=(gy+.5)/N;
-    let rx=x,ry=y;
-    if(rotation===1){rx=y;ry=1-x;}
-    else if(rotation===2){rx=1-x;ry=1-y;}
-    else if(rotation===3){rx=1-y;ry=x;}
-    const p=pointOnQuad(q,left+rx*scale,top+ry*scale);
-    const gray=grayAt(p.x,p.y);
-    if(gray===null)continue;
-    if((gray<125)===templateBlack(x,y))good++;
-    total++;
+function buildPatternCandidates(){
+  patternCandidates=[];
+  if(!framePixels||!frameCanvas)return;
+  const W=frameCanvas.width,H=frameCanvas.height;
+  const step=Math.max(1,Math.floor(Math.max(W/640,H/360)));
+  const sw=Math.floor(W/step),sh=Math.floor(H/step);
+  if(sw<80||sh<60)return;
+  const gray=new Uint8Array(sw*sh);
+  const d=framePixels.data;
+  for(let y=0;y<sh;y++)for(let x=0;x<sw;x++){
+    const i=((y*step)*W+x*step)*4;
+    gray[y*sw+x]=(d[i]*.299+d[i+1]*.587+d[i+2]*.114)<88?1:0;
   }
-  return total?good/total:0;
+  const seen=new Uint8Array(sw*sh),queue=new Int32Array(sw*sh);
+  const minSide=Math.max(28,Math.round(Math.min(sw,sh)*.075));
+  for(let sy=0;sy<sh;sy++)for(let sx=0;sx<sw;sx++){
+    const seed=sy*sw+sx;
+    if(!gray[seed]||seen[seed])continue;
+    let head=0,tail=0;
+    queue[tail++]=seed;seen[seed]=1;
+    let minX=sx,maxX=sx,minY=sy,maxY=sy,count=0;
+    while(head<tail){
+      const idx=queue[head++],x=idx%sw,y=(idx/sw)|0;count++;
+      if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;
+      const ns=[idx-1,idx+1,idx-sw,idx+sw];
+      for(let k=0;k<4;k++){
+        const ni=ns[k];
+        if(ni<0||ni>=sw*sh)continue;
+        const nx=ni%sw,ny=(ni/sw)|0;
+        if(Math.abs(nx-x)+Math.abs(ny-y)!==1)continue;
+        if(!seen[ni]&&gray[ni]){seen[ni]=1;queue[tail++]=ni;}
+      }
+    }
+    const bw=maxX-minX+1,bh=maxY-minY+1,ratio=bw/bh,fill=count/(bw*bh);
+    if(Math.min(bw,bh)<minSide||ratio<.78||ratio>1.28||fill<.28||fill>.82)continue;
+    // Eliminate small dark objects and broad dark UI regions.
+    if(bw*bh<minSide*minSide*1.8)continue;
+    const candidate={
+      x:minX*step,y:minY*step,width:bw*step,height:bh*step,
+      cx:(minX+maxX+1)*step/2,cy:(minY+maxY+1)*step/2,
+      fill,score:0,rotation:-1
+    };
+    const match=scorePatternBox(candidate);
+    candidate.score=match.score;candidate.rotation=match.rotation;
+    if(match.score>=.56)patternCandidates.push(candidate);
+  }
+  patternCandidates.sort((a,b)=>b.score-a.score);
+  patternCandidates=patternCandidates.slice(0,20);
 }
-function detectCardOrientation(box,cornerPoints){
-  if(!box||!frameCtx||!frameCanvas||!framePixels)
-    return {answer:'Belum terdeteksi',detail:'Frame kamera belum siap'};
-  if(!Array.isArray(cornerPoints)||cornerPoints.length!==4)
-    return {answer:'Belum terdeteksi',detail:'Browser tidak menyediakan empat sudut QR'};
-  const q=cornerPoints.map(p=>({x:Number(p.x),y:Number(p.y)}));
-  if(q.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)))
-    return {answer:'Belum terdeteksi',detail:'Koordinat sudut QR tidak valid'};
-  const scores=[0,1,2,3].map(r=>({r,score:samplePatternCandidate(q,r)})).sort((a,b)=>b.score-a.score);
-  const best=scores[0],gap=best.score-scores[1].score;
-  const scoreText=scores.sort((a,b)=>a.r-b.r).map(s=>'ABCD'[s.r]+':'+Math.round(s.score*100)).join(' ');
-  if(best.score>=.70&&gap>=.045){
-    return {answer:'ABCD'[best.r],detail:'Skor pola '+scoreText,confidence:Math.round(best.score*100)};
+function scorePatternBox(box){
+  let best={score:0,rotation:0};
+  const N=30;
+  for(let r=0;r<4;r++){
+    let hit=0,total=0;
+    for(let gy=0;gy<N;gy++)for(let gx=0;gx<N;gx++){
+      const x=(gx+.5)/N,y=(gy+.5)/N;
+      let rx=x,ry=y;
+      if(r===1){rx=y;ry=1-x;}
+      else if(r===2){rx=1-x;ry=1-y;}
+      else if(r===3){rx=1-y;ry=x;}
+      const px=Math.round(box.x+rx*box.width);
+      const py=Math.round(box.y+ry*box.height);
+      if(px<0||py<0||px>=frameCanvas.width||py>=frameCanvas.height)continue;
+      const i=(py*frameCanvas.width+px)*4,d=framePixels.data;
+      const black=(d[i]*.299+d[i+1]*.587+d[i+2]*.114)<125;
+      if(black===templateBlack(x,y))hit++;
+      total++;
+    }
+    const score=total?hit/total:0;
+    if(score>best.score)best={score,rotation:r};
   }
-  return {answer:'Belum terdeteksi',detail:'Skor pola '+scoreText+' · belum meyakinkan',confidence:Math.round(best.score*100)};
+  return best;
+}
+function detectCardOrientation(box){
+  if(!box||!patternCandidates.length)
+    return {answer:'Belum terdeteksi',detail:'Bidang pola hitam belum ditemukan'};
+  const qx=box.x+box.width/2,qy=box.y+box.height/2;
+  let best=null,bestDistance=Infinity;
+  for(const p of patternCandidates){
+    const dx=qx-p.cx,dy=qy-p.cy;
+    const dist=Math.hypot(dx,dy);
+    const limit=Math.max(p.width,p.height)*2.8;
+    if(dist<limit&&dist<bestDistance){best=p;bestDistance=dist;}
+  }
+  if(!best)return {answer:'Belum terdeteksi',detail:'QR terbaca, tetapi bidang pola kartu tidak ditemukan di dekatnya'};
+  const answer=['A','B','C','D'][best.rotation];
+  const confidence=Math.round(best.score*100);
+  if(best.score>=.64){
+    return {answer,detail:'Pola persegi ditemukan · kecocokan '+confidence+'%',confidence};
+  }
+  return {answer:'Belum terdeteksi',detail:'Bidang ditemukan, kecocokan pola '+confidence+'%',confidence};
 }
 function addDetected(code,box,cornerPoints){
   code=normalizeCardCode(code); if(!code)return;
@@ -122,7 +166,7 @@ function addDetected(code,box,cornerPoints){
   const pos=box?Math.round(box.x+box.width/2)+', '+Math.round(box.y+box.height/2):'-';
   let rawOrientation={answer:'Belum terdeteksi',detail:'Orientasi belum dianalisis'};
   try {
-    if(box) rawOrientation=detectCardOrientation(box,cornerPoints);
+    if(box) rawOrientation=detectCardOrientation(box);
     else rawOrientation={answer:'Belum terdeteksi',detail:'Mode cadangan tidak menyediakan posisi QR'};
   } catch(orientationError) {
     console.warn('Analisis orientasi dilewati; ID QR tetap disimpan:',orientationError);
@@ -190,6 +234,7 @@ async function scanLoop(){
    if(frameCanvas.width && frameCanvas.height) {
      frameCtx.drawImage(video,0,0,frameCanvas.width,frameCanvas.height);
      framePixels=frameCtx.getImageData(0,0,frameCanvas.width,frameCanvas.height);
+     buildPatternCandidates();
    }
    const results=await detector.detect(video);
    results.forEach(item=>{
